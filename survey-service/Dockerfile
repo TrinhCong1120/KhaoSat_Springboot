@@ -6,8 +6,10 @@ WORKDIR /workspace
 COPY pom.xml .
 RUN mvn -B -DskipTests dependency:go-offline
 
+# invalidate cache for rebuild
+ARG CACHE_BUST=2026-11-20-v3
 COPY src src
-RUN mvn -B -DskipTests package
+RUN mvn -B -DskipTests -o package || mvn -B -DskipTests package
 
 FROM eclipse-temurin:17-jre
 

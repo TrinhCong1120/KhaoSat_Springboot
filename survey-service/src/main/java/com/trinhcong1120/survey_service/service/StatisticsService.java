@@ -240,6 +240,29 @@ public class StatisticsService {
                     new NotFoundException(
                             "Survey khong ton tai"));
 
+    if (!isFilterActive(filter) && jdbc != null) {
+      Long countObj = jdbc.queryForObject("SELECT count(*) FROM responses WHERE survey_id = ?", Long.class, surveyId);
+      long totalResponses = countObj != null ? countObj : 0L;
+      List<QuestionStatisticsResponse> questions =
+              questionRepository
+                      .findByPage_Survey_Id(surveyId)
+                      .stream()
+                      .map(question ->
+                              buildQuestionStatisticsOptimized(
+                                      question,
+                                      totalResponses,
+                                      surveyId
+                              ))
+                      .toList();
+
+      return new SurveyStatisticsResponse(
+              survey.getId(),
+              survey.getTitle(),
+              totalResponses,
+              questions
+      );
+    }
+
     List<Response> responses =
             responseRepository
                     .findBySurvey_IdOrderBySubmittedAtDesc(
@@ -278,6 +301,175 @@ public class StatisticsService {
             survey.getTitle(),
             totalResponses,
             questions
+    );
+  }
+
+  private boolean isFilterActive(ResponseFilterRequest filter) {
+    if (filter == null) return false;
+    return filter.getFrom() != null || filter.getTo() != null || filter.getQuestionId() != null;
+  }
+
+  private QuestionStatisticsResponse buildQuestionStatisticsOptimized(
+          Question question,
+          long totalResponses,
+          UUID surveyId
+  ) {
+    QuestionStatisticsResponse result = new QuestionStatisticsResponse();
+    result.setQuestionId(question.getId());
+    result.setQuestionText(question.getQuestionText());
+
+    String type = question.getQuestionType() == null ? "" : question.getQuestionType().getCode();
+    result.setQuestionTypeCode(type);
+
+    switch (type) {
+      case "SINGLE_CHOICE", "MULTIPLE_CHOICE" ->
+              result.setChoiceStatistics(buildChoiceOptimized(question, totalResponses, surveyId));
+
+      case "NUMBER" ->
+              result.setNumberStatistics(buildNumberOptimized(question, surveyId));
+
+      case "DATE" ->
+              result.setDateStatistics(buildDateOptimized(question, surveyId));
+
+      case "ADDRESS" -> {
+        List<Answer> answers = jdbc.query(
+            "SELECT a.id, a.province, a.ward, a.address_detail FROM answers a " +
+            "JOIN responses r ON r.id = a.response_id " +
+            "WHERE r.survey_id = ? AND a.question_id = ? AND (a.province IS NOT NULL OR a.ward IS NOT NULL)",
+            (rs, row) -> {
+              Answer ans = new Answer();
+              ans.setId(rs.getObject("id", UUID.class));
+              ans.setProvince(rs.getString("province"));
+              ans.setWard(rs.getString("ward"));
+              ans.setAddressDetail(rs.getString("address_detail"));
+              return ans;
+            },
+            surveyId, question.getId()
+        );
+        result.setAddressStatistics(buildAddress(answers));
+      }
+
+      case "MATRIX_SINGLE", "MATRIX_MULTI", "MATRIX_INPUT", "DYNAMIC_TABLE" -> {
+        List<Answer> answers = jdbc.query(
+            "SELECT a.id, a.matrix_data FROM answers a " +
+            "JOIN responses r ON r.id = a.response_id " +
+            "WHERE r.survey_id = ? AND a.question_id = ? AND a.matrix_data IS NOT NULL",
+            (rs, row) -> {
+              Answer ans = new Answer();
+              ans.setId(rs.getObject("id", UUID.class));
+              ans.setMatrixData(rs.getString("matrix_data"));
+              return ans;
+            },
+            surveyId, question.getId()
+        );
+        result.setMatrixStatistics(buildMatrix(question, answers, totalResponses));
+      }
+
+      default -> {
+        List<Answer> answers = jdbc.query(
+            "SELECT a.id, a.answer_text FROM answers a " +
+            "JOIN responses r ON r.id = a.response_id " +
+            "WHERE r.survey_id = ? AND a.question_id = ? AND a.answer_text IS NOT NULL " +
+            "LIMIT 50",
+            (rs, row) -> {
+              Answer ans = new Answer();
+              ans.setId(rs.getObject("id", UUID.class));
+              ans.setAnswerText(rs.getString("answer_text"));
+              return ans;
+            },
+            surveyId, question.getId()
+        );
+        result.setTextStatistics(buildText(answers));
+      }
+    }
+
+    return result;
+  }
+
+  private ChoiceStatisticsResponse buildChoiceOptimized(
+          Question question,
+          long totalResponses,
+          UUID surveyId
+  ) {
+    List<Option> options = optionRepository.findByQuestion_IdOrderByOrderIndexAsc(question.getId());
+    Map<UUID, Long> optionCounts = new HashMap<>();
+    jdbc.query(
+        "SELECT ao.option_id, count(*) as cnt FROM answer_options ao " +
+        "JOIN answers a ON a.id = ao.answer_id " +
+        "JOIN responses r ON r.id = a.response_id " +
+        "WHERE r.survey_id = ? AND a.question_id = ? " +
+        "GROUP BY ao.option_id",
+        rs -> {
+          optionCounts.put(rs.getObject("option_id", UUID.class), rs.getLong("cnt"));
+        },
+        surveyId, question.getId()
+    );
+
+    List<ChoiceStatisticsResponse.OptionStatistic> statistics = options.stream().map(option -> {
+      long count = optionCounts.getOrDefault(option.getId(), 0L);
+      double percentage = totalResponses == 0 ? 0.0 : (count * 100.0 / totalResponses);
+      return new ChoiceStatisticsResponse.OptionStatistic(
+              option.getId(),
+              option.getOptionText(),
+              count,
+              percentage
+      );
+    }).toList();
+
+    return new ChoiceStatisticsResponse(statistics);
+  }
+
+  private NumberStatisticsResponse buildNumberOptimized(
+          Question question,
+          UUID surveyId
+  ) {
+    return jdbc.query(
+        "SELECT count(a.answer_number) as cnt, " +
+        "avg(a.answer_number) as avg_val, " +
+        "min(a.answer_number) as min_val, " +
+        "max(a.answer_number) as max_val, " +
+        "percentile_cont(0.5) within group (order by a.answer_number) as median_val " +
+        "FROM answers a " +
+        "JOIN responses r ON r.id = a.response_id " +
+        "WHERE r.survey_id = ? AND a.question_id = ? AND a.answer_number IS NOT NULL",
+        rs -> {
+          if (rs.next() && rs.getLong("cnt") > 0) {
+            long count = rs.getLong("cnt");
+            double avg = rs.getDouble("avg_val");
+            double min = rs.getDouble("min_val");
+            double max = rs.getDouble("max_val");
+            double median = rs.getDouble("median_val");
+            return new NumberStatisticsResponse(count, avg, min, max, median);
+          }
+          return new NumberStatisticsResponse(0L, null, null, null, null);
+        },
+        surveyId, question.getId()
+    );
+  }
+
+  private DateStatisticsResponse buildDateOptimized(
+          Question question,
+          UUID surveyId
+  ) {
+    return jdbc.query(
+        "SELECT count(a.answer_date) as cnt, " +
+        "min(a.answer_date) as min_val, " +
+        "max(a.answer_date) as max_val " +
+        "FROM answers a " +
+        "JOIN responses r ON r.id = a.response_id " +
+        "WHERE r.survey_id = ? AND a.question_id = ? AND a.answer_date IS NOT NULL",
+        rs -> {
+          if (rs.next() && rs.getLong("cnt") > 0) {
+            long count = rs.getLong("cnt");
+            Timestamp minTs = rs.getTimestamp("min_val");
+            Timestamp maxTs = rs.getTimestamp("max_val");
+            LocalDateTime minDate = minTs != null ? minTs.toLocalDateTime() : null;
+            LocalDateTime maxDate = maxTs != null ? maxTs.toLocalDateTime() : null;
+            return new DateStatisticsResponse(count, minDate, maxDate);
+          }
+          return new DateStatisticsResponse(0L, null, null);
+        },
+        surveyId, question.getId()
     );
   }
 

@@ -18,6 +18,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -38,17 +42,16 @@ public class ReportService {
 
   @org.springframework.beans.factory.annotation.Autowired
   public ReportService(
-          SurveyRepository surveyRepository,
-          com.trinhcong1120.survey_service.security.SurveyAccessGuard guard,
-          PageRepository pageRepository,
-          QuestionRepository questionRepository,
-          ResponseRepository responseRepository,
-          AnswerRepository answerRepository,
-          AnswerOptionRepository answerOptionRepository,
-          StatisticsService statisticsService,
-          PiiDetectionService piiDetectionService,
-          org.springframework.jdbc.core.JdbcTemplate jdbcTemplate
-  ) {
+      SurveyRepository surveyRepository,
+      com.trinhcong1120.survey_service.security.SurveyAccessGuard guard,
+      PageRepository pageRepository,
+      QuestionRepository questionRepository,
+      ResponseRepository responseRepository,
+      AnswerRepository answerRepository,
+      AnswerOptionRepository answerOptionRepository,
+      StatisticsService statisticsService,
+      PiiDetectionService piiDetectionService,
+      org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
     this.surveyRepository = surveyRepository;
     this.guard = guard;
     this.pageRepository = pageRepository;
@@ -62,15 +65,14 @@ public class ReportService {
   }
 
   public ReportService(
-          SurveyRepository surveyRepository,
-          com.trinhcong1120.survey_service.security.SurveyAccessGuard guard,
-          PageRepository pageRepository,
-          QuestionRepository questionRepository,
-          ResponseRepository responseRepository,
-          AnswerRepository answerRepository,
-          AnswerOptionRepository answerOptionRepository,
-          StatisticsService statisticsService
-  ) {
+      SurveyRepository surveyRepository,
+      com.trinhcong1120.survey_service.security.SurveyAccessGuard guard,
+      PageRepository pageRepository,
+      QuestionRepository questionRepository,
+      ResponseRepository responseRepository,
+      AnswerRepository answerRepository,
+      AnswerOptionRepository answerOptionRepository,
+      StatisticsService statisticsService) {
     this(surveyRepository, guard, pageRepository, questionRepository,
         responseRepository, answerRepository, answerOptionRepository,
         statisticsService, null, null);
@@ -91,13 +93,12 @@ public class ReportService {
     }
 
     ExportColumn(
-            Question question,
-            String headerText,
-            boolean isMatrixRow,
-            String rowId,
-            Map<String, String> colLabels,
-            String questionType
-    ) {
+        Question question,
+        String headerText,
+        boolean isMatrixRow,
+        String rowId,
+        Map<String, String> colLabels,
+        String questionType) {
       this.question = question;
       this.headerText = headerText;
       this.isMatrixRow = isMatrixRow;
@@ -119,93 +120,97 @@ public class ReportService {
     }
 
     Survey survey = surveyRepository.findById(surveyId)
-            .orElseThrow(() -> new NotFoundException("Survey không tồn tại"));
+        .orElseThrow(() -> new NotFoundException("Survey không tồn tại"));
 
     List<Question> surveyQuestions = questionRepository.findByPage_Survey_Id(surveyId);
     Map<UUID, PiiDetectionService.PiiKind> piiMap = piiDetectionService != null
-            ? piiDetectionService.detectPiiQuestions(surveyId, surveyQuestions)
-            : Collections.emptyMap();
+        ? piiDetectionService.detectPiiQuestions(surveyId, surveyQuestions)
+        : Collections.emptyMap();
     Map<UUID, Long> sessionDurations = loadSessionDurations(surveyId);
 
-    List<Response> responses = responseRepository.findBySurvey_IdOrderBySubmittedAtDesc(surveyId);
-    List<SurveyDatasetResponse.RecordItem> records = new ArrayList<>();
+    List<SurveyDatasetResponse.RecordItem> records;
+    if (jdbcTemplate != null) {
+      records = loadDatasetRecordsBatch(surveyId, surveyQuestions, piiMap, sessionDurations, includePii);
+    } else {
+      List<Response> responses = responseRepository.findBySurvey_IdOrderBySubmittedAtDesc(surveyId);
+      records = new ArrayList<>();
 
-    for (Response response : responses) {
-      List<Answer> answers = answerRepository.findByResponse_Id(response.getId());
-      Map<String, SurveyDatasetResponse.AnswerValue> answerMap = new HashMap<>();
-      double numericSum = 0.0;
-      boolean hasRootNumeric = false;
+      for (Response response : responses) {
+        List<Answer> answers = answerRepository.findByResponse_Id(response.getId());
+        Map<String, SurveyDatasetResponse.AnswerValue> answerMap = new HashMap<>();
+        double numericSum = 0.0;
+        boolean hasRootNumeric = false;
 
-      for (Answer a : answers) {
-        Question question = a.getQuestion();
-        if (question == null || question.getId() == null) continue;
-        UUID questionUuid = question.getId();
-        String qId = questionUuid.toString();
+        for (Answer a : answers) {
+          Question question = a.getQuestion();
+          if (question == null || question.getId() == null)
+            continue;
+          UUID questionUuid = question.getId();
+          String qId = questionUuid.toString();
 
-        SurveyDatasetResponse.AnswerValue av = new SurveyDatasetResponse.AnswerValue();
-        av.setText(a.getAnswerText());
-        if (a.getAnswerNumber() != null) {
-          double numVal = a.getAnswerNumber().doubleValue();
-          av.setNumber(numVal);
-          boolean isRootQuestion = question.getParent() == null;
-          if (isRootQuestion && !piiMap.containsKey(questionUuid)) {
-            numericSum += numVal;
-            hasRootNumeric = true;
-          }
-        }
-        if (a.getAnswerDate() != null) {
-          av.setDate(a.getAnswerDate().toString());
-        }
-        av.setProvince(a.getProvince());
-        av.setWard(a.getWard());
-        av.setAddressDetail(a.getAddressDetail());
-        av.setMatrixData(a.getMatrixData());
-
-        List<AnswerOption> answerOptions = answerOptionRepository.findByAnswer_Id(a.getId());
-        if (answerOptions != null && !answerOptions.isEmpty()) {
-          List<String> optionTexts = new ArrayList<>();
-          List<String> optionIds = new ArrayList<>();
-          for (AnswerOption ao : answerOptions) {
-            if (ao.getOption() != null) {
-              if (ao.getOption().getId() != null) {
-                optionIds.add(ao.getOption().getId().toString());
-              }
-              if (ao.getOption().getOptionText() != null) {
-                optionTexts.add(ao.getOption().getOptionText());
-              }
+          SurveyDatasetResponse.AnswerValue av = new SurveyDatasetResponse.AnswerValue();
+          av.setText(a.getAnswerText());
+          if (a.getAnswerNumber() != null) {
+            double numVal = a.getAnswerNumber().doubleValue();
+            av.setNumber(numVal);
+            boolean isRootQuestion = question.getParent() == null;
+            if (isRootQuestion && !piiMap.containsKey(questionUuid)) {
+              numericSum += numVal;
+              hasRootNumeric = true;
             }
           }
-          av.setOptionIds(optionIds);
-          av.setOptionTexts(optionTexts);
+          if (a.getAnswerDate() != null) {
+            av.setDate(a.getAnswerDate().toString());
+          }
+          av.setProvince(a.getProvince());
+          av.setWard(a.getWard());
+          av.setAddressDetail(a.getAddressDetail());
+          av.setMatrixData(a.getMatrixData());
+
+          List<AnswerOption> answerOptions = answerOptionRepository.findByAnswer_Id(a.getId());
+          if (answerOptions != null && !answerOptions.isEmpty()) {
+            List<String> optionTexts = new ArrayList<>();
+            List<String> optionIds = new ArrayList<>();
+            for (AnswerOption ao : answerOptions) {
+              if (ao.getOption() != null) {
+                if (ao.getOption().getId() != null) {
+                  optionIds.add(ao.getOption().getId().toString());
+                }
+                if (ao.getOption().getOptionText() != null) {
+                  optionTexts.add(ao.getOption().getOptionText());
+                }
+              }
+            }
+            av.setOptionIds(optionIds);
+            av.setOptionTexts(optionTexts);
+          }
+
+          av.setFormatted(formatAnswer(a));
+          if (!includePii && piiDetectionService != null && piiMap.containsKey(questionUuid)) {
+            piiDetectionService.maskAnswerValue(piiMap.get(questionUuid), av);
+          }
+          answerMap.put(qId, av);
         }
 
-        av.setFormatted(formatAnswer(a));
-        if (!includePii && piiDetectionService != null && piiMap.containsKey(questionUuid)) {
-          piiDetectionService.maskAnswerValue(piiMap.get(questionUuid), av);
-        }
-        answerMap.put(qId, av);
+        Long durationMs = response.getSessionId() != null
+            ? sessionDurations.get(response.getSessionId())
+            : null;
+
+        records.add(new SurveyDatasetResponse.RecordItem(
+            response.getId(),
+            response.getRequestId(),
+            response.getSubmittedAt(),
+            durationMs,
+            hasRootNumeric ? numericSum : null,
+            answerMap));
       }
-
-      Long durationMs = response.getSessionId() != null
-              ? sessionDurations.get(response.getSessionId())
-              : null;
-
-      records.add(new SurveyDatasetResponse.RecordItem(
-              response.getId(),
-              response.getRequestId(),
-              response.getSubmittedAt(),
-              durationMs,
-              hasRootNumeric ? numericSum : null,
-              answerMap
-      ));
     }
 
     SurveyDatasetResponse result = new SurveyDatasetResponse(
-            survey.getId(),
-            survey.getTitle(),
-            (long) records.size(),
-            records
-    );
+        survey.getId(),
+        survey.getTitle(),
+        (long) records.size(),
+        records);
     result.setCanExportData(canExportData);
     result.setPiiIncluded(includePii);
     result.setPiiQuestionIds(new ArrayList<>(piiMap.keySet()));
@@ -213,6 +218,190 @@ public class ReportService {
     piiMap.forEach((qid, kind) -> piiTypes.put(qid, kind.name()));
     result.setPiiTypes(piiTypes);
     return result;
+  }
+
+  private List<SurveyDatasetResponse.RecordItem> loadDatasetRecordsBatch(
+      UUID surveyId,
+      List<Question> surveyQuestions,
+      Map<UUID, PiiDetectionService.PiiKind> piiMap,
+      Map<UUID, Long> sessionDurations,
+      boolean includePii) {
+    if (jdbcTemplate == null) {
+      return Collections.emptyList();
+    }
+
+    Map<UUID, Question> questionMap = new HashMap<>();
+    Map<UUID, String> questionTypeMap = new HashMap<>();
+    for (Question q : surveyQuestions) {
+      if (q.getId() != null) {
+        questionMap.put(q.getId(), q);
+        String type = q.getQuestionType() != null ? q.getQuestionType().getCode() : "";
+        questionTypeMap.put(q.getId(), type);
+      }
+    }
+
+    class RecordBuilder {
+      final UUID id;
+      final UUID requestId;
+      final LocalDateTime submittedAt;
+      final Long durationMs;
+      double numericSum = 0.0;
+      boolean hasRootNumeric = false;
+      final Map<String, SurveyDatasetResponse.AnswerValue> answerMap = new HashMap<>();
+
+      RecordBuilder(UUID id, UUID requestId, LocalDateTime submittedAt, Long durationMs) {
+        this.id = id;
+        this.requestId = requestId;
+        this.submittedAt = submittedAt;
+        this.durationMs = durationMs;
+      }
+    }
+
+    Map<UUID, RecordBuilder> recordMap = new LinkedHashMap<>();
+
+    jdbcTemplate.query(
+        "SELECT id, request_id, submitted_at, session_id FROM responses WHERE survey_id = ? ORDER BY submitted_at DESC",
+        rs -> {
+          UUID respId = rs.getObject("id", UUID.class);
+          UUID reqId = rs.getObject("request_id", UUID.class);
+          Timestamp ts = rs.getTimestamp("submitted_at");
+          LocalDateTime subAt = ts != null ? ts.toLocalDateTime() : null;
+          UUID sessId = rs.getObject("session_id", UUID.class);
+          Long dur = sessId != null ? sessionDurations.get(sessId) : null;
+          recordMap.put(respId, new RecordBuilder(respId, reqId, subAt, dur));
+        },
+        surveyId);
+
+    if (recordMap.isEmpty()) {
+      return Collections.emptyList();
+    }
+
+    Map<UUID, SurveyDatasetResponse.AnswerValue> answerValueById = new HashMap<>();
+
+    jdbcTemplate.query(
+        "SELECT a.id, a.response_id, a.question_id, a.answer_text, a.answer_number, a.answer_date, " +
+            "a.province, a.ward, a.address_detail, a.matrix_data " +
+            "FROM answers a " +
+            "JOIN responses r ON r.id = a.response_id " +
+            "WHERE r.survey_id = ?",
+        rs -> {
+          UUID respId = rs.getObject("response_id", UUID.class);
+          RecordBuilder rb = recordMap.get(respId);
+          if (rb == null)
+            return;
+
+          UUID qUuid = rs.getObject("question_id", UUID.class);
+          if (qUuid == null)
+            return;
+          Question q = questionMap.get(qUuid);
+          if (q == null)
+            return;
+
+          UUID answerId = rs.getObject("id", UUID.class);
+          SurveyDatasetResponse.AnswerValue av = new SurveyDatasetResponse.AnswerValue();
+
+          String text = rs.getString("answer_text");
+          av.setText(text);
+
+          BigDecimal num = rs.getBigDecimal("answer_number");
+          if (num != null) {
+            double dVal = num.doubleValue();
+            av.setNumber(dVal);
+            boolean isRoot = q.getParent() == null;
+            if (isRoot && !piiMap.containsKey(qUuid)) {
+              rb.numericSum += dVal;
+              rb.hasRootNumeric = true;
+            }
+          }
+
+          Date date = rs.getDate("answer_date");
+          if (date != null) {
+            av.setDate(date.toString());
+          }
+
+          String prov = rs.getString("province");
+          String ward = rs.getString("ward");
+          String addr = rs.getString("address_detail");
+          av.setProvince(prov);
+          av.setWard(ward);
+          av.setAddressDetail(addr);
+
+          String matrix = rs.getString("matrix_data");
+          av.setMatrixData(matrix);
+
+          String type = questionTypeMap.getOrDefault(qUuid, "");
+          if ("NUMBER".equalsIgnoreCase(type)) {
+            av.setFormatted(num != null ? num.toString() : "");
+          } else if ("DATE".equalsIgnoreCase(type)) {
+            av.setFormatted(date != null ? date.toString() : "");
+          } else if ("ADDRESS".equalsIgnoreCase(type)) {
+            String pStr = prov != null ? prov : "";
+            String wStr = ward != null ? ward : "";
+            av.setFormatted(pStr.isBlank() && wStr.isBlank() ? "" : pStr + " / " + wStr);
+          } else if ("SINGLE_CHOICE".equalsIgnoreCase(type) || "MULTIPLE_CHOICE".equalsIgnoreCase(type)) {
+            av.setOptionIds(new ArrayList<>());
+            av.setOptionTexts(new ArrayList<>());
+          } else if (matrix != null) {
+            av.setFormatted(matrix);
+          } else {
+            av.setFormatted(text != null ? text : "");
+          }
+
+          if (answerId != null) {
+            answerValueById.put(answerId, av);
+          }
+          rb.answerMap.put(qUuid.toString(), av);
+        },
+        surveyId);
+
+    jdbcTemplate.query(
+        "SELECT ao.answer_id, ao.option_id, o.option_text " +
+            "FROM answer_options ao " +
+            "JOIN options o ON o.id = ao.option_id " +
+            "JOIN answers a ON a.id = ao.answer_id " +
+            "JOIN responses r ON r.id = a.response_id " +
+            "WHERE r.survey_id = ?",
+        rs -> {
+          UUID ansId = rs.getObject("answer_id", UUID.class);
+          SurveyDatasetResponse.AnswerValue av = answerValueById.get(ansId);
+          if (av != null) {
+            UUID optId = rs.getObject("option_id", UUID.class);
+            String optText = rs.getString("option_text");
+            if (optId != null && av.getOptionIds() != null) {
+              av.getOptionIds().add(optId.toString());
+            }
+            if (optText != null && av.getOptionTexts() != null) {
+              av.getOptionTexts().add(optText);
+            }
+          }
+        },
+        surveyId);
+
+    List<SurveyDatasetResponse.RecordItem> records = new ArrayList<>(recordMap.size());
+    for (RecordBuilder rb : recordMap.values()) {
+      for (Map.Entry<String, SurveyDatasetResponse.AnswerValue> entry : rb.answerMap.entrySet()) {
+        UUID qUuid = UUID.fromString(entry.getKey());
+        SurveyDatasetResponse.AnswerValue av = entry.getValue();
+
+        if (av.getOptionTexts() != null && !av.getOptionTexts().isEmpty()) {
+          av.setFormatted(String.join(", ", av.getOptionTexts()));
+        }
+
+        if (!includePii && piiDetectionService != null && piiMap.containsKey(qUuid)) {
+          piiDetectionService.maskAnswerValue(piiMap.get(qUuid), av);
+        }
+      }
+
+      records.add(new SurveyDatasetResponse.RecordItem(
+          rb.id,
+          rb.requestId,
+          rb.submittedAt,
+          rb.durationMs,
+          rb.hasRootNumeric ? rb.numericSum : null,
+          rb.answerMap));
+    }
+
+    return records;
   }
 
   private Map<UUID, Long> loadSessionDurations(UUID surveyId) {
@@ -230,8 +419,7 @@ public class ReportService {
             durations.put(sessionUuid, duration);
           }
         },
-        surveyId
-    );
+        surveyId);
     return durations;
   }
 
@@ -239,41 +427,35 @@ public class ReportService {
     guard.exportData(surveyId);
 
     Survey survey = surveyRepository.findById(surveyId)
-            .orElseThrow(() ->
-                    new NotFoundException("Survey không tồn tại"));
+        .orElseThrow(() -> new NotFoundException("Survey không tồn tại"));
 
-    List<Page> pages =
-            pageRepository
-                    .findBySurvey_IdOrderByOrderIndexAsc(surveyId);
+    List<Page> pages = pageRepository
+        .findBySurvey_IdOrderByOrderIndexAsc(surveyId);
 
     List<Question> questions = new ArrayList<>();
 
     for (Page page : pages) {
       questions.addAll(
-              questionRepository
-                      .findByPage_IdOrderByOrderIndexAsc(
-                              page.getId()
-                      )
-      );
+          questionRepository
+              .findByPage_IdOrderByOrderIndexAsc(
+                  page.getId()));
     }
 
-    List<Response> responses =
-            responseRepository
-                    .findBySurvey_IdOrderBySubmittedAtDesc(
-                            surveyId
-                    );
+    List<Response> responses = responseRepository
+        .findBySurvey_IdOrderBySubmittedAtDesc(
+            surveyId);
 
     // Xây dựng danh sách các cột xuất (Tách tiêu chí con cho Ma trận)
     List<ExportColumn> exportColumns = new ArrayList<>();
 
     for (Question question : questions) {
       String pageTitle = question.getPage() != null && question.getPage().getTitle() != null
-              ? question.getPage().getTitle()
-              : "";
+          ? question.getPage().getTitle()
+          : "";
       String prefix = "[" + pageTitle + "] " + question.getQuestionText();
       String type = question.getQuestionType() != null && question.getQuestionType().getCode() != null
-              ? question.getQuestionType().getCode().trim().toUpperCase()
-              : "";
+          ? question.getQuestionType().getCode().trim().toUpperCase()
+          : "";
 
       boolean isMatrix = "MATRIX_SINGLE".equals(type) || "MATRIX_MULTI".equals(type) || "MATRIX_INPUT".equals(type);
 
@@ -297,30 +479,27 @@ public class ReportService {
               String rId = r.path("id").asText();
               String rLabel = r.path("label").asText(rId);
               exportColumns.add(new ExportColumn(
-                      question,
-                      prefix + " - " + rLabel,
-                      true,
-                      rId,
-                      colLabels,
-                      type
-              ));
+                  question,
+                  prefix + " - " + rLabel,
+                  true,
+                  rId,
+                  colLabels,
+                  type));
             }
             continue;
           }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
       }
 
       exportColumns.add(new ExportColumn(question, prefix, type));
     }
 
     try (
-            Workbook workbook = new XSSFWorkbook();
-            ByteArrayOutputStream output =
-                    new ByteArrayOutputStream()
-    ) {
+        Workbook workbook = new XSSFWorkbook();
+        ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 
-      Sheet sheet =
-              workbook.createSheet("Responses");
+      Sheet sheet = workbook.createSheet("Responses");
 
       CellStyle headerStyle = workbook.createCellStyle();
       Font headerFont = workbook.createFont();
@@ -353,31 +532,24 @@ public class ReportService {
         Row row = sheet.createRow(rowIndex++);
 
         row.createCell(0)
-                .setCellValue(
-                        response.getSubmittedAt() == null
-                                ? ""
-                                : response.getSubmittedAt()
-                                .format(
-                                        DateTimeFormatter.ofPattern(
-                                                "yyyy-MM-dd HH:mm:ss"
-                                        )
-                                )
-                );
+            .setCellValue(
+                response.getSubmittedAt() == null
+                    ? ""
+                    : response.getSubmittedAt()
+                        .format(
+                            DateTimeFormatter.ofPattern(
+                                "yyyy-MM-dd HH:mm:ss")));
 
-        List<Answer> answers =
-                answerRepository
-                        .findByResponse_Id(
-                                response.getId()
-                        );
+        List<Answer> answers = answerRepository
+            .findByResponse_Id(
+                response.getId());
 
-        Map<UUID, Answer> answerMap =
-                new HashMap<>();
+        Map<UUID, Answer> answerMap = new HashMap<>();
 
         for (Answer answer : answers) {
           answerMap.put(
-                  answer.getQuestion().getId(),
-                  answer
-          );
+              answer.getQuestion().getId(),
+              answer);
         }
 
         column = 1;
@@ -410,9 +582,8 @@ public class ReportService {
 
     } catch (Exception e) {
       throw new RuntimeException(
-              "Không thể xuất file Excel",
-              e
-      );
+          "Không thể xuất file Excel",
+          e);
     }
   }
 
@@ -421,37 +592,29 @@ public class ReportService {
   }
 
   public byte[] exportAnalysis(
-          UUID surveyId,
-          ResponseFilterRequest filter
-  ) {
+      UUID surveyId,
+      ResponseFilterRequest filter) {
     guard.exportData(surveyId);
 
     Survey survey = surveyRepository.findById(surveyId)
-            .orElseThrow(() ->
-                    new NotFoundException("Survey không tồn tại"));
+        .orElseThrow(() -> new NotFoundException("Survey không tồn tại"));
 
-    var statistics =
-            statisticsService.getStatistics(
-                    surveyId,
-                    filter
-            );
+    var statistics = statisticsService.getStatistics(
+        surveyId,
+        filter);
 
     try (
-            Workbook workbook = new XSSFWorkbook();
-            ByteArrayOutputStream output =
-                    new ByteArrayOutputStream()
-    ) {
+        Workbook workbook = new XSSFWorkbook();
+        ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 
       createOverviewSheet(
-              workbook,
-              survey,
-              statistics.getTotalResponses()
-      );
+          workbook,
+          survey,
+          statistics.getTotalResponses());
 
       createAnalysisSheet(
-              workbook,
-              statistics
-      );
+          workbook,
+          statistics);
 
       workbook.write(output);
 
@@ -459,20 +622,17 @@ public class ReportService {
 
     } catch (Exception e) {
       throw new RuntimeException(
-              "Không thể xuất báo cáo phân tích",
-              e
-      );
+          "Không thể xuất báo cáo phân tích",
+          e);
     }
   }
 
   private void createOverviewSheet(
-          Workbook workbook,
-          Survey survey,
-          Long totalResponses
-  ) {
+      Workbook workbook,
+      Survey survey,
+      Long totalResponses) {
 
-    Sheet sheet =
-            workbook.createSheet("Tổng quan");
+    Sheet sheet = workbook.createSheet("Tổng quan");
 
     Row row0 = sheet.createRow(0);
     row0.createCell(0).setCellValue("Survey ID");
@@ -481,10 +641,9 @@ public class ReportService {
     Row row1 = sheet.createRow(1);
     row1.createCell(0).setCellValue("Tên khảo sát");
     row1.createCell(1).setCellValue(
-            survey.getTitle() == null
-                    ? ""
-                    : survey.getTitle()
-    );
+        survey.getTitle() == null
+            ? ""
+            : survey.getTitle());
 
     Row row2 = sheet.createRow(2);
     row2.createCell(0).setCellValue("Tổng số phiếu");
@@ -495,29 +654,24 @@ public class ReportService {
   }
 
   private void createAnalysisSheet(
-          Workbook workbook,
-          com.trinhcong1120.survey_service.dto.statistics.SurveyStatisticsResponse statistics
-  ) {
+      Workbook workbook,
+      com.trinhcong1120.survey_service.dto.statistics.SurveyStatisticsResponse statistics) {
 
-    Sheet sheet =
-            workbook.createSheet("Phân tích");
+    Sheet sheet = workbook.createSheet("Phân tích");
 
     int rowIndex = 0;
 
     for (var question : statistics.getQuestions()) {
 
-      Row questionRow =
-              sheet.createRow(rowIndex++);
+      Row questionRow = sheet.createRow(rowIndex++);
 
       questionRow.createCell(0)
-              .setCellValue(
-                      question.getQuestionText()
-              );
+          .setCellValue(
+              question.getQuestionText());
 
       questionRow.createCell(1)
-              .setCellValue(
-                      question.getQuestionTypeCode()
-              );
+          .setCellValue(
+              question.getQuestionTypeCode());
 
       if (question.getChoiceStatistics() != null) {
 
@@ -527,187 +681,161 @@ public class ReportService {
         header.createCell(1).setCellValue("Count");
         header.createCell(2).setCellValue("Percent");
 
-        for (var option :
-                question.getChoiceStatistics()
-                        .getOptions()) {
+        for (var option : question.getChoiceStatistics()
+            .getOptions()) {
 
-          Row row =
-                  sheet.createRow(rowIndex++);
+          Row row = sheet.createRow(rowIndex++);
 
           row.createCell(0)
-                  .setCellValue(
-                          option.getOptionText()
-                  );
+              .setCellValue(
+                  option.getOptionText());
 
           row.createCell(1)
-                  .setCellValue(
-                          option.getCount()
-                  );
+              .setCellValue(
+                  option.getCount());
 
           row.createCell(2)
-                  .setCellValue(
-                          option.getPercentage()
-                  );
+              .setCellValue(
+                  option.getPercentage());
         }
       }
 
       if (question.getNumberStatistics() != null) {
 
-        var number =
-                question.getNumberStatistics();
+        var number = question.getNumberStatistics();
 
         addMetric(
-                sheet,
-                rowIndex++,
-                "Average",
-                number.getAverage()
-        );
+            sheet,
+            rowIndex++,
+            "Average",
+            number.getAverage());
 
         addMetric(
-                sheet,
-                rowIndex++,
-                "Min",
-                number.getMin()
-        );
+            sheet,
+            rowIndex++,
+            "Min",
+            number.getMin());
 
         addMetric(
-                sheet,
-                rowIndex++,
-                "Max",
-                number.getMax()
-        );
+            sheet,
+            rowIndex++,
+            "Max",
+            number.getMax());
 
         addMetric(
-                sheet,
-                rowIndex++,
-                "Median",
-                number.getMedian()
-        );
+            sheet,
+            rowIndex++,
+            "Median",
+            number.getMedian());
       }
 
       if (question.getDateStatistics() != null) {
 
-        var date =
-                question.getDateStatistics();
+        var date = question.getDateStatistics();
 
         addTextMetric(
-                sheet,
-                rowIndex++,
-                "Min Date",
-                date.getMin() == null
-                        ? ""
-                        : date.getMin()
-                        .toLocalDate()
-                        .toString()
-        );
+            sheet,
+            rowIndex++,
+            "Min Date",
+            date.getMin() == null
+                ? ""
+                : date.getMin()
+                    .toLocalDate()
+                    .toString());
 
         addTextMetric(
-                sheet,
-                rowIndex++,
-                "Max Date",
-                date.getMax() == null
-                        ? ""
-                        : date.getMax()
-                        .toLocalDate()
-                        .toString()
-        );
+            sheet,
+            rowIndex++,
+            "Max Date",
+            date.getMax() == null
+                ? ""
+                : date.getMax()
+                    .toLocalDate()
+                    .toString());
       }
 
       if (question.getAddressStatistics() != null) {
 
-        var address =
-                question.getAddressStatistics();
+        var address = question.getAddressStatistics();
 
-        Row provinceHeader =
-                sheet.createRow(rowIndex++);
+        Row provinceHeader = sheet.createRow(rowIndex++);
 
         provinceHeader.createCell(0)
-                .setCellValue("Top tỉnh/thành");
+            .setCellValue("Top tỉnh/thành");
 
-        for (var item :
-                address.getTopProvinces()) {
+        for (var item : address.getTopProvinces()) {
 
-          Row row =
-                  sheet.createRow(rowIndex++);
+          Row row = sheet.createRow(rowIndex++);
 
           row.createCell(0)
-                  .setCellValue(item.getName());
+              .setCellValue(item.getName());
 
           row.createCell(1)
-                  .setCellValue(item.getCount());
+              .setCellValue(item.getCount());
         }
 
-        Row wardHeader =
-                sheet.createRow(rowIndex++);
+        Row wardHeader = sheet.createRow(rowIndex++);
 
         wardHeader.createCell(0)
-                .setCellValue("Top xã/phường");
+            .setCellValue("Top xã/phường");
 
-        for (var item :
-                address.getTopWards()) {
+        for (var item : address.getTopWards()) {
 
-          Row row =
-                  sheet.createRow(rowIndex++);
+          Row row = sheet.createRow(rowIndex++);
 
           row.createCell(0)
-                  .setCellValue(item.getName());
+              .setCellValue(item.getName());
 
           row.createCell(1)
-                  .setCellValue(item.getCount());
+              .setCellValue(item.getCount());
         }
 
-        Row addressHeader =
-                sheet.createRow(rowIndex++);
+        Row addressHeader = sheet.createRow(rowIndex++);
 
         addressHeader.createCell(0)
-                .setCellValue("Top địa chỉ");
+            .setCellValue("Top địa chỉ");
 
-        for (var item :
-                address.getTopAddresses()) {
+        for (var item : address.getTopAddresses()) {
 
-          Row row =
-                  sheet.createRow(rowIndex++);
+          Row row = sheet.createRow(rowIndex++);
 
           row.createCell(0)
-                  .setCellValue(
-                          item.getProvince()
-                                  + " / "
-                                  + item.getWard()
-                  );
+              .setCellValue(
+                  item.getProvince()
+                      + " / "
+                      + item.getWard());
 
           row.createCell(1)
-                  .setCellValue(item.getCount());
+              .setCellValue(item.getCount());
         }
       }
 
       if (question.getTextStatistics() != null) {
 
-        Row header =
-                sheet.createRow(rowIndex++);
+        Row header = sheet.createRow(rowIndex++);
 
         header.createCell(0)
-                .setCellValue("Nội dung");
+            .setCellValue("Nội dung");
 
         header.createCell(1)
-                .setCellValue("Count");
+            .setCellValue("Count");
 
-        for (var item :
-                question.getTextStatistics()
-                        .getTopAnswers()) {
+        for (var item : question.getTextStatistics()
+            .getTopAnswers()) {
 
-          Row row =
-                  sheet.createRow(rowIndex++);
+          Row row = sheet.createRow(rowIndex++);
 
           row.createCell(0)
-                  .setCellValue(item.getText());
+              .setCellValue(item.getText());
 
           row.createCell(1)
-                  .setCellValue(item.getCount());
+              .setCellValue(item.getCount());
         }
       }
 
       if (question.getMatrixStatistics() != null) {
-        rowIndex = renderMatrixAnalysis(workbook, sheet, rowIndex, question.getMatrixStatistics(), question.getQuestionTypeCode());
+        rowIndex = renderMatrixAnalysis(workbook, sheet, rowIndex, question.getMatrixStatistics(),
+            question.getQuestionTypeCode());
       }
 
       rowIndex++;
@@ -722,11 +850,10 @@ public class ReportService {
   }
 
   private void addMetric(
-          Sheet sheet,
-          int rowIndex,
-          String name,
-          Double value
-  ) {
+      Sheet sheet,
+      int rowIndex,
+      String name,
+      Double value) {
     Row row = sheet.createRow(rowIndex);
 
     row.createCell(0).setCellValue(name);
@@ -737,11 +864,10 @@ public class ReportService {
   }
 
   private void addTextMetric(
-          Sheet sheet,
-          int rowIndex,
-          String name,
-          String value
-  ) {
+      Sheet sheet,
+      int rowIndex,
+      String name,
+      String value) {
     Row row = sheet.createRow(rowIndex);
 
     row.createCell(0).setCellValue(name);
@@ -749,12 +875,11 @@ public class ReportService {
   }
 
   private int renderMatrixAnalysis(
-          Workbook workbook,
-          Sheet sheet,
-          int rowIndex,
-          MatrixStatisticsResponse matrixStats,
-          String typeCode
-  ) {
+      Workbook workbook,
+      Sheet sheet,
+      int rowIndex,
+      MatrixStatisticsResponse matrixStats,
+      String typeCode) {
     if (matrixStats == null) {
       return rowIndex;
     }
@@ -768,7 +893,8 @@ public class ReportService {
 
     // TRƯỜNG HỢP 1: DYNAMIC_TABLE (bảng thống kê theo từng cột)
     if ("DYNAMIC_TABLE".equalsIgnoreCase(typeCode)
-            || (matrixStats.getColumns() != null && !matrixStats.getColumns().isEmpty() && (matrixStats.getRows() == null || matrixStats.getRows().isEmpty()))) {
+        || (matrixStats.getColumns() != null && !matrixStats.getColumns().isEmpty()
+            && (matrixStats.getRows() == null || matrixStats.getRows().isEmpty()))) {
 
       Row header = sheet.createRow(rowIndex++);
       header.createCell(0).setCellValue("Tên cột");
@@ -910,7 +1036,8 @@ public class ReportService {
           return String.join("; ", parts);
         }
       }
-    } catch (Exception ignored) {}
+    } catch (Exception ignored) {
+    }
     return "";
   }
 
@@ -955,7 +1082,8 @@ public class ReportService {
         }
       }
       return String.join("\n", rowsText);
-    } catch (Exception ignored) {}
+    } catch (Exception ignored) {
+    }
     return "";
   }
 
@@ -964,8 +1092,8 @@ public class ReportService {
       return "";
     }
     String type = question.getQuestionType() != null && question.getQuestionType().getCode() != null
-            ? question.getQuestionType().getCode().trim().toUpperCase()
-            : "";
+        ? question.getQuestionType().getCode().trim().toUpperCase()
+        : "";
     if ("DYNAMIC_TABLE".equalsIgnoreCase(type)) {
       return formatDynamicTableAnswer(answer, question);
     }
@@ -1014,7 +1142,8 @@ public class ReportService {
         });
       }
       return String.join("; ", resultList);
-    } catch (Exception ignored) {}
+    } catch (Exception ignored) {
+    }
     return "Đã điền ma trận";
   }
 
@@ -1026,62 +1155,54 @@ public class ReportService {
 
     Question question = answer.getQuestion();
 
-    String type =
-            question.getQuestionType() == null
-                    ? ""
-                    : question.getQuestionType().getCode();
+    String type = question.getQuestionType() == null
+        ? ""
+        : question.getQuestionType().getCode();
 
     if ("SINGLE_CHOICE".equalsIgnoreCase(type)
-            || "MULTIPLE_CHOICE".equalsIgnoreCase(type)) {
+        || "MULTIPLE_CHOICE".equalsIgnoreCase(type)) {
 
       return answerOptionRepository
-              .findByAnswer_Id(answer.getId())
-              .stream()
-              .map(answerOption ->
-                      answerOption.getOption()
-                              .getOptionText())
-              .filter(Objects::nonNull)
-              .reduce(
-                      (a, b) -> a + ", " + b
-              )
-              .orElse("");
+          .findByAnswer_Id(answer.getId())
+          .stream()
+          .map(answerOption -> answerOption.getOption()
+              .getOptionText())
+          .filter(Objects::nonNull)
+          .reduce(
+              (a, b) -> a + ", " + b)
+          .orElse("");
     }
 
     if ("NUMBER".equalsIgnoreCase(type)) {
 
       return answer.getAnswerNumber() == null
-              ? ""
-              : String.valueOf(
-              answer.getAnswerNumber()
-      );
+          ? ""
+          : String.valueOf(
+              answer.getAnswerNumber());
     }
 
     if ("DATE".equalsIgnoreCase(type)) {
 
       return answer.getAnswerDate() == null
-              ? ""
-              : answer.getAnswerDate()
+          ? ""
+          : answer.getAnswerDate()
               .format(
-                      DateTimeFormatter.ofPattern(
-                              "yyyy-MM-dd"
-                      )
-              );
+                  DateTimeFormatter.ofPattern(
+                      "yyyy-MM-dd"));
     }
 
     if ("ADDRESS".equalsIgnoreCase(type)) {
 
-      String province =
-              answer.getProvince() == null
-                      ? ""
-                      : answer.getProvince();
+      String province = answer.getProvince() == null
+          ? ""
+          : answer.getProvince();
 
-      String ward =
-              answer.getWard() == null
-                      ? ""
-                      : answer.getWard();
+      String ward = answer.getWard() == null
+          ? ""
+          : answer.getWard();
 
       if (province.isBlank()
-              && ward.isBlank()) {
+          && ward.isBlank()) {
         return "";
       }
 
@@ -1089,14 +1210,15 @@ public class ReportService {
     }
 
     if ("MATRIX_SINGLE".equalsIgnoreCase(type)
-            || "MATRIX_MULTI".equalsIgnoreCase(type)
-            || "MATRIX_INPUT".equalsIgnoreCase(type)
-            || "DYNAMIC_TABLE".equalsIgnoreCase(type)) {
+        || "MATRIX_MULTI".equalsIgnoreCase(type)
+        || "MATRIX_INPUT".equalsIgnoreCase(type)
+        || "DYNAMIC_TABLE".equalsIgnoreCase(type)) {
       return formatMatrixGeneral(answer, question);
     }
 
     return answer.getAnswerText() == null
-            ? ""
-            : answer.getAnswerText();
-  }
+        ? ""
+        : answer.getAnswerText();
+
+  };
 }
