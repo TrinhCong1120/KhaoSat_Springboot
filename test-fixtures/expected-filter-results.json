@@ -1,0 +1,16 @@
+{
+  "description": "Expected results for FilterTree (AND/OR, numeric gte, choice equals, isEmpty)",
+  "cases": [
+    {
+      "name": "toan_gte_7_and_khoi_10",
+      "matchedRecordIds": ["r-1", "r-3"],
+      "count": 2
+    },
+    {
+      "name": "toan_is_empty_or_khoi_12",
+      "matchedRecordIds": ["r-4"],
+      "count": 1
+    }
+  ]
+}
+

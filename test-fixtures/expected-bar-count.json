@@ -1,0 +1,23 @@
+{
+  "description": "Expected results for Phase 1 Vertical Slice: Bar + Group By 1 Field (q-khoi) + Count",
+  "widgetId": "w_khoi_bar",
+  "totalResponses": 5,
+  "showEmptyGroupsFalse": {
+    "categories": ["10", "11", "12"],
+    "countsByCategory": {
+      "10": 2,
+      "11": 1,
+      "12": 1
+    }
+  },
+  "showEmptyGroupsTrue": {
+    "categories": ["10", "11", "12", "(Chưa trả lời)"],
+    "countsByCategory": {
+      "10": 2,
+      "11": 1,
+      "12": 1,
+      "(Chưa trả lời)": 1
+    }
+  }
+}
+

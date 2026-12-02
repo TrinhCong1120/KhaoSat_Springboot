@@ -41,4 +41,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             + "and (lower(u.username) = :query or lower(u.email) = :query) "
             + "order by lower(u.username), u.id")
     List<User> searchActiveByExactUsernameOrEmail(@Param("query") String query, Pageable pageable);
+
+    @Query("select distinct u from User u "
+            + "left join fetch u.roles r "
+            + "left join fetch r.permissions p "
+            + "left join fetch p.function "
+            + "where u.id = :id")
+    Optional<User> findByIdWithRolesAndPermissions(@Param("id") UUID id);
 }

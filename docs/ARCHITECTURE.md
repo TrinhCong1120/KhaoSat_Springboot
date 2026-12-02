@@ -34,7 +34,7 @@ Hệ thống **Enterprise Survey Platform** là một nền tảng thu thập d�
 1. **Trình thiết kế biểu mẫu cấp cao (Advanced Form Builder Engine):** Lấy cảm hứng từ Figma với Floating Dock, hỗ trợ hơn 16 loại câu hỏi phức tạp: từ văn bản, trắc nghiệm đơn/nhiều lựa chọn đến các dạng câu hỏi chuyên sâu như **Bảng ma trận đơn (Matrix Single)**, **Bảng ma trận chọn nhiều (Matrix Multi)**, **Ma trận nhập liệu (Matrix Input)** và **Bảng nhập liệu động (Dynamic Table)**.
 2. **Hệ thống Luật ràng buộc & Vai trò tính toán (Validation & Calculation Engine):** Tự động kiểm tra biểu thức chính quy (Regex), phạm vi số, số điện thoại, email; hỗ trợ thiết lập vai trò tính toán (tự động cộng dồn, tính trung bình từ các tiêu chí con lên tiêu chí cha).
 3. **Đồng bộ hóa 2 chiều với Google Workspace:** Tích hợp trực tiếp Google Forms API và Google Sheets API với cơ chế mã hóa khóa bảo mật, cho phép nhập biểu mẫu từ Google, phát hành lên Google Forms và tự động kéo phản hồi về hệ sinh thái nội bộ.
-4. **Phân tích Báo cáo Đa chiều, Báo Cáo Tùy Chỉnh Đa Khối & Drill-Down:** Thống kê phân bố tần suất, dải điểm (Score Range Histogram), Gom nhóm thông minh (Smart Grouping), Báo cáo tùy chỉnh đa khối (Studio 2 vùng, thẻ KPI, bảng tổng hợp, biểu đồ đường xu hướng đa nhóm Multi-line Group Pivot, lưu nhiều mẫu báo cáo độc lập trong 1 khảo sát, xuất Excel đa khối) và Drawer trượt xem chi tiết từng bài làm ngay tại chỗ.
+4. **Phân tích Báo cáo Đa chiều, Report Engine v3 (Server-side SQL) & Drill-Down:** Thống kê phân bố tần suất, dải điểm (Score Range Histogram), Gom nhóm thông minh (Smart Grouping), Báo cáo tùy chỉnh đa khối (Studio 2 vùng, thẻ KPI, bảng tổng hợp, biểu đồ đường xu hướng đa nhóm Multi-line Group Pivot, lưu nhiều mẫu báo cáo độc lập trong 1 khảo sát, xuất Excel đa khối). Với dữ liệu lớn, **Report Engine v3** biên dịch truy vấn trực tiếp sang SQL an toàn trên PostgreSQL (`SafeSqlCompiler`) kết hợp **Caffeine L1 Cache**, **Single-flight** và **Feature Flags** để đạt tốc độ phản hồi dưới 4 giây ở mốc dưới 500.000 phản hồi (5 triệu dòng đáp án) và dưới 0,7 giây khi warm cache tới 1.000.000 phản hồi.
 5. **Hạ tầng Đóng gói Toàn diện (Full-stack Containerization):** Toàn bộ 11 container vi dịch vụ và phụ trợ (Spring Cloud, PostgreSQL, Apache Kafka, MinIO S3, Nginx) được định nghĩa chặt chẽ qua Docker Compose, sẵn sàng vận hành cục bộ hoặc mở rộng trên Kubernetes.
 
 ---
@@ -164,6 +164,13 @@ flowchart TB
 - **Bối cảnh:** Câu hỏi khảo sát có thể rất đơn giản (chọn 1 đáp án), nhưng cũng có thể là ma trận nhiều chiều (Matrix) hoặc bảng động (Dynamic Table) với số cột/hàng thay đổi liên tục. Nếu chuẩn hóa 100% quan hệ (Normalized RDBMS) sẽ cần hàng chục bảng trung gian và câu lệnh JOIN cực kỳ phức tạp.
 - **Lựa chọn:** Thiết kế mô hình lai: Các thực thể chính (`Survey`, `Page`, `Question`, `Option`, `Response`) lưu trữ dưới dạng bảng quan hệ chuẩn; các cấu trúc linh hoạt như cấu hình ma trận (`matrixConfig`) và kết quả ma trận (`matrixData`) được lưu trữ dạng JSON có cấu trúc trong cột văn bản/JSON của bảng `answers`.
 - **Lý do:** Đảm bảo toàn vẹn dữ liệu ngoại khóa nhưng vẫn duy trì tính linh hoạt tối đa khi thêm các loại câu hỏi mới.
+
+### Quyết định 6: Kiến trúc Phân tích Báo cáo Lai (Report Engine v3 Server-side SQL + Caffeine L1 Cache)
+- **Bối cảnh:** Khi quy mô khảo sát tăng lên hàng trăm nghìn đến hàng triệu phản hồi, việc kéo toàn bộ tập dữ liệu phẳng (`/dataset`) về trình duyệt để tự tính toán gây nghẽn băng thông và quá tải bộ nhớ trình duyệt.
+- **Lựa chọn:** Triển khai **Report Engine v3** tại `survey-service` (`SafeSqlCompiler`, `ReportQueryPlanner`, `ReportAggregateCacheService`, `StreamingExcelExportService`) được điều phối qua bảng `report_feature_flags` và kết hợp **Caffeine L1 Cache** cho cả thống kê câu hỏi, dashboard và dataset.
+- **Lý do:**
+  - Đẩy các phép lọc, gom nhóm (`GROUP BY`), tính trung bình/tổng/đếm và công thức AST xuống PostgreSQL thông qua SQL tham số hóa an toàn (kèm covering index trên `answers` và `answer_options`), chỉ trả kết quả tổng hợp nhẹ về Frontend.
+  - Cơ chế Single-flight + L1 Cache theo `surveyId` và `dataVersion` tránh lặp lại truy vấn nặng khi nhiều người cùng mở báo cáo; Streaming Excel (`SXSSFWorkbook`) xuất file lớn không gây tràn RAM JVM.
 
 ---
 

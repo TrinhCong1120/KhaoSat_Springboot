@@ -1,0 +1,12 @@
+{
+  "description": "Expected results for q-toan numeric metrics (values: 6.0, 7.0, 8.5, 9.0)",
+  "count": 4,
+  "sum": 30.5,
+  "avg": 7.625,
+  "min": 6.0,
+  "max": 9.0,
+  "median": 7.75,
+  "p90": 8.85,
+  "stddev": 1.3769
+}
+

@@ -15,26 +15,28 @@ import java.util.List;
 public interface QuestionRepository extends JpaRepository<Question, UUID> {
 
   List<Question> findByPage_IdOrderByOrderIndexAsc(UUID pageId);
+
   boolean existsByIdAndPage_Survey_Id(UUID questionId, UUID surveyId);
+
   boolean existsByIdAndPage_Id(UUID questionId, UUID pageId);
 
   List<Question> findByPage_Survey_Id(UUID surveyId);
+
+  @Query("select q from Question q left join fetch q.questionType left join fetch q.parent where q.page.survey.id = :surveyId")
+  List<Question> findByPageSurveyIdWithTypeAndParent(@Param("surveyId") UUID surveyId);
 
   long countByPage_Survey_Id(UUID surveyId);
 
   long countByPage_Survey_IdAndIsRequiredTrue(UUID surveyId);
 
   @Modifying
-  @Query(
-          value = """
-                  DELETE FROM questions
-                  WHERE page_id IN (
-                    SELECT id
-                    FROM pages
-                    WHERE survey_id = :surveyId
-                  )
-                  """,
-          nativeQuery = true
-  )
+  @Query(value = """
+      DELETE FROM questions
+      WHERE page_id IN (
+        SELECT id
+        FROM pages
+        WHERE survey_id = :surveyId
+      )
+      """, nativeQuery = true)
   void deleteBySurveyId(@Param("surveyId") UUID surveyId);
 }

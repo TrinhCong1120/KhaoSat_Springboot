@@ -46,7 +46,7 @@ public class MenuService {
     public List<MenuResponse> getAllMenus() {
 
         return menuRepository
-                .findAllByOrderByOrderIndexAsc()
+                .findAllWithParentAndFunctionOrderByOrderIndexAsc()
                 .stream()
                 .map(this::toMenuResponse)
                 .toList();
@@ -57,7 +57,7 @@ public class MenuService {
 
         List<Menu> menus =
                 menuRepository
-                        .findAllByOrderByOrderIndexAsc();
+                        .findAllWithParentAndFunctionOrderByOrderIndexAsc();
 
         return buildTree(menus);
     }
@@ -67,7 +67,7 @@ public class MenuService {
             UUID userId) {
 
         User user = userRepository
-                .findById(userId)
+                .findByIdWithRolesAndPermissions(userId)
                 .orElseThrow(() ->
                         new NotFoundException(
                                 "User không tồn tại"
@@ -100,7 +100,7 @@ public class MenuService {
 
         List<Menu> allowedMenus =
                 menuRepository
-                        .findAllByOrderByOrderIndexAsc()
+                        .findAllWithParentAndFunctionOrderByOrderIndexAsc()
                         .stream()
                         .filter(menu ->
                                 menu.getFunction() == null

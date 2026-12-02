@@ -1,0 +1,105 @@
+{
+  "surveyId": "11111111-1111-1111-1111-111111111111",
+  "surveyTitle": "Golden Survey Fixture",
+  "questions": [
+    {
+      "id": "q-khoi",
+      "questionText": "Khối",
+      "questionType": "SINGLE_CHOICE",
+      "options": [
+        { "id": "opt-10", "optionText": "10" },
+        { "id": "opt-11", "optionText": "11" },
+        { "id": "opt-12", "optionText": "12" }
+      ]
+    },
+    {
+      "id": "q-toan",
+      "questionText": "Điểm Toán",
+      "questionType": "NUMBER"
+    },
+    {
+      "id": "q-sothich",
+      "questionText": "Môn yêu thích",
+      "questionType": "MULTIPLE_CHOICE",
+      "options": [
+        { "id": "opt-toan", "optionText": "Toán" },
+        { "id": "opt-ly", "optionText": "Lý" },
+        { "id": "opt-hoa", "optionText": "Hóa" }
+      ]
+    },
+    {
+      "id": "q-ngay",
+      "questionText": "Ngày nộp",
+      "questionType": "DATE"
+    },
+    {
+      "id": "q-ghichu",
+      "questionText": "Ghi chú",
+      "questionType": "SHORT_TEXT"
+    }
+  ],
+  "records": [
+    {
+      "id": "r-1",
+      "requestId": "req-1",
+      "submittedAt": "2026-11-01T08:00:00Z",
+      "durationMs": 12000,
+      "totalScore": 8.5,
+      "answers": {
+        "q-khoi": { "text": "10", "optionIds": ["opt-10"], "optionTexts": ["10"], "formatted": "10" },
+        "q-toan": { "text": "8.5", "number": 8.5, "formatted": "8.5" },
+        "q-sothich": { "optionIds": ["opt-toan", "opt-ly"], "optionTexts": ["Toán", "Lý"], "formatted": "Toán, Lý" },
+        "q-ngay": { "date": "2026-11-01", "formatted": "2026-11-01" },
+        "q-ghichu": { "text": "Tốt", "formatted": "Tốt" }
+      }
+    },
+    {
+      "id": "r-2",
+      "requestId": "req-2",
+      "submittedAt": "2026-11-01T09:00:00Z",
+      "durationMs": 15000,
+      "totalScore": 7.0,
+      "answers": {
+        "q-khoi": { "text": "11", "optionIds": ["opt-11"], "optionTexts": ["11"], "formatted": "11" },
+        "q-toan": { "text": "7.0", "number": 7.0, "formatted": "7.0" },
+        "q-sothich": { "optionIds": ["opt-toan"], "optionTexts": ["Toán"], "formatted": "Toán" },
+        "q-ngay": { "date": "2026-11-01", "formatted": "2026-11-01" },
+        "q-ghichu": { "text": "", "formatted": "" }
+      }
+    },
+    {
+      "id": "r-3",
+      "requestId": "req-3",
+      "submittedAt": "2026-11-02T10:00:00Z",
+      "durationMs": 18000,
+      "totalScore": 9.0,
+      "answers": {
+        "q-khoi": { "text": "10", "optionIds": ["opt-10"], "optionTexts": ["10"], "formatted": "10" },
+        "q-toan": { "text": "9.0", "number": 9.0, "formatted": "9.0" },
+        "q-sothich": { "optionIds": ["opt-hoa", "opt-ly"], "optionTexts": ["Hóa", "Lý"], "formatted": "Hóa, Lý" },
+        "q-ngay": { "date": "2026-11-02", "formatted": "2026-11-02" }
+      }
+    },
+    {
+      "id": "r-4",
+      "requestId": "req-4",
+      "submittedAt": "2026-11-02T11:00:00Z",
+      "durationMs": null,
+      "totalScore": null,
+      "answers": {
+        "q-khoi": { "text": "12", "optionIds": ["opt-12"], "optionTexts": ["12"], "formatted": "12" }
+      }
+    },
+    {
+      "id": "r-5",
+      "requestId": "req-5",
+      "submittedAt": "2026-11-03T12:00:00Z",
+      "durationMs": 9000,
+      "totalScore": 6.0,
+      "answers": {
+        "q-toan": { "text": "6.0", "number": 6.0, "formatted": "6.0" }
+      }
+    }
+  ]
+}
+

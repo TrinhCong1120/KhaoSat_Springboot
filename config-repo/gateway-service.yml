@@ -95,6 +95,7 @@ app:
       - "http://127.0.0.1:3000"
       - "http://127.0.0.1:80"
     allowed-origin-patterns:
+      - "https://*.trinhcong.id.vn"
       - "https://*.ngrok-free.app"
       - "http://localhost:*"
       - "http://127.0.0.1:*"
@@ -149,6 +150,10 @@ app:
 
 server:
   port: 8080
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/plain,text/css,application/javascript
 
 eureka:
   client:

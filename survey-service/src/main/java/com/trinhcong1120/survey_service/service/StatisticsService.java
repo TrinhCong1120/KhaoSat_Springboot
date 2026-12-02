@@ -12,6 +12,8 @@ import com.trinhcong1120.survey_service.exception.BadRequestException;
 import com.trinhcong1120.survey_service.repository.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,30 @@ public class StatisticsService {
   private final PageRepository pageRepository;
   private final JdbcTemplate jdbc;
   private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+  private final Cache<UUID, String> statsVersionCache = Caffeine.newBuilder()
+      .maximumSize(500)
+      .expireAfterWrite(Duration.ofSeconds(3))
+      .build();
+  private final Cache<String, SurveyStatisticsResponse> statsCache = Caffeine.newBuilder()
+      .maximumSize(200)
+      .expireAfterWrite(Duration.ofMinutes(2))
+      .build();
+
+  private String resolveStatsDataVersion(UUID surveyId) {
+    if (jdbc == null || surveyId == null) return null;
+    String cached = statsVersionCache.getIfPresent(surveyId);
+    if (cached != null) return cached;
+    try {
+      Map<String, Object> row = jdbc.queryForMap(
+          "SELECT COUNT(*) AS cnt, COALESCE(EXTRACT(EPOCH FROM MAX(submitted_at))::bigint, 0) AS max_ts FROM responses WHERE survey_id = ?",
+          surveyId);
+      String ver = row.get("cnt") + ":" + row.get("max_ts");
+      statsVersionCache.put(surveyId, ver);
+      return ver;
+    } catch (Exception ex) {
+      return null;
+    }
+  }
 
   public record PageStatistics(UUID pageId, String title, Integer orderIndex,
       Long viewedSessions, Long completedSessions, long submittedResponsesWithAnswers,
@@ -241,11 +267,17 @@ public class StatisticsService {
                             "Survey khong ton tai"));
 
     if (!isFilterActive(filter) && jdbc != null) {
+      String dataVersion = resolveStatsDataVersion(surveyId);
+      String cacheKey = dataVersion != null ? surveyId + "|" + dataVersion : null;
+      if (cacheKey != null) {
+        SurveyStatisticsResponse cached = statsCache.getIfPresent(cacheKey);
+        if (cached != null) return cached;
+      }
       Long countObj = jdbc.queryForObject("SELECT count(*) FROM responses WHERE survey_id = ?", Long.class, surveyId);
       long totalResponses = countObj != null ? countObj : 0L;
       List<QuestionStatisticsResponse> questions =
               questionRepository
-                      .findByPage_Survey_Id(surveyId)
+                      .findByPageSurveyIdWithTypeAndParent(surveyId)
                       .stream()
                       .map(question ->
                               buildQuestionStatisticsOptimized(
@@ -255,12 +287,16 @@ public class StatisticsService {
                               ))
                       .toList();
 
-      return new SurveyStatisticsResponse(
+      SurveyStatisticsResponse response = new SurveyStatisticsResponse(
               survey.getId(),
               survey.getTitle(),
               totalResponses,
               questions
       );
+      if (cacheKey != null) {
+        statsCache.put(cacheKey, response);
+      }
+      return response;
     }
 
     List<Response> responses =

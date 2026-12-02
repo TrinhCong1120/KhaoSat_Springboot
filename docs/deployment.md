@@ -119,7 +119,8 @@ Tất cả các biến môi trường của hệ thống được quản lý tro
 - **Hệ điều hành:** Ubuntu 22.04 LTS / Debian 12 / RHEL 9 hoặc Windows Server 2022.
 - **Phần cứng đề xuất:**
   - CPU: Tối thiểu 4 Cores (Đề xuất 8 Cores).
-  - RAM: Tối thiểu 8 GB RAM (Đề xuất 16 GB để chạy đồng thời cả 7 microservices Java và Kafka).
+  - RAM: Tối thiểu 8 GB RAM (Đề xuất 16 GB để chạy đồng thời cả 7 microservices Java, Kafka và PostgreSQL với dữ liệu lớn).
+  - Shared Memory Docker cho PostgreSQL: Đã cấu hình `shm_size: 1gb` trong `docker-compose.yml` để phục vụ Parallel Query / Hash Join trên tập dữ liệu hàng trăm nghìn đến hàng triệu dòng.
   - Ổ cứng: Tối thiểu 50 GB SSD trống.
 - **Phần mềm bắt buộc cài đặt:**
   - Docker Engine v24.x trở lên.
@@ -303,4 +304,26 @@ Hệ thống được thiết kế linh hoạt để có thể demo từ xa cho 
 - **Triệu chứng:** Google OAuth hiển thị thông báo lỗi `Error 400: redirect_uri_mismatch`.
 - **Nguyên nhân:** Tên miền truy cập thực tế (ví dụ: ngrok domain hoặc domain sản xuất) chưa được khai báo trong mục *Authorized redirect URIs* trên Google Cloud Console.
 - **Cách khắc phục:** Truy cập [Google Cloud Console](https://console.cloud.google.com/apis/credentials), tìm OAuth 2.0 Client ID của dự án, thêm chính xác URL callback: `https://<ten-mien-cua-ban>/admin/google/callback` và cập nhật lại biến `GOOGLE_REDIRECT_URI` trong `.env`.
+
+### Sự cố 5: Lỗi HTTP 500 `No space left on device` ở `/dev/shm` khi thống kê 100k+ phản hồi
+- **Triệu chứng:** PostgreSQL ghi log `ERROR: could not resize shared memory segment "/PostgreSQL..." to ... bytes: No space left on device` khi chạy các truy vấn tổng hợp lớn (Parallel Hash Join).
+- **Nguyên nhân:** Docker mặc định chỉ cấp `64 MB` cho `/dev/shm` của container PostgreSQL.
+- **Cách khắc phục:** Đảm bảo dịch vụ `postgres` trong [`docker-compose.yml`](file:///d:/code/java/springboot/BE_KhaoSat/docker-compose.yml#L5) có dòng `shm_size: 1gb` và recreate container bằng `docker compose up -d --force-recreate postgres`.
+
+---
+
+## 7. NGƯỠNG HIỆU NĂNG BENCHMARK & KHUYẾN NGHỊ VẬN HÀNH
+
+Kết quả đo kiểm thực tế (E2E trên trình duyệt qua 4 tab của `/admin/survey/[id]/result`, mỗi bài khảo sát gồm 10 câu hỏi):
+
+| Quy mô dữ liệu | Tổng dòng đáp án (`answers`) | Trạng thái | Tab 1 (Tổng quan) | Tab 2 (Phân tích) | Tab 3 (Báo cáo tùy chỉnh) | Tab 4 (Phản hồi) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Dưới 500.000 phản hồi** | ≤ 5.000.000 | Cold Cache | < 1,5s | ≤ ~5,9s | ≤ ~3,5s | < 1,0s |
+| **Dưới 500.000 phản hồi** | ≤ 5.000.000 | Warm Cache | < 0,2s | < 0,4s | < 0,6s | < 0,3s |
+| **1.000.000 phản hồi** | 10.000.000 | Cold Cache | ~2,7s | ~16,4s | ~5,5s | ~0,7s |
+| **1.000.000 phản hồi** | 10.000.000 | Warm Cache | < 0,2s | ~0,2s | ~0,6s | ~0,3s |
+
+- **Đánh giá & Khuyến nghị mở rộng:**
+  - Ở ngưỡng **dưới 500.000 phản hồi (5 triệu dòng đáp án)**, hệ thống vận hành mượt mà (đa phần dưới 4 giây ở lần tải đầu và dưới 0,6 giây khi có cache).
+  - Khi vượt lên **1.000.000 phản hồi (10 triệu dòng đáp án)**, thời gian Cold Cache ở Tab 2 tăng lên ~16,4s do cấu hình PostgreSQL mặc định (`shared_buffers` = 128 MB, `work_mem` = 4 MB) phải đọc/ghi tạm ra đĩa và `StatisticsService` chạy tuần tự từng câu hỏi. Nếu triển khai thực tế ở quy mô triệu bản ghi, nên tăng RAM cho PostgreSQL (`shared_buffers` 2–4 GB, `work_mem` 32–64 MB).
 

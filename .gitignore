@@ -1,3 +1,5 @@
 .env
 .backups/
 **/.mvn/local-repo/
+reports/
+*.xlsx

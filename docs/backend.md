@@ -98,9 +98,15 @@ Microservice cốt lõi chứa toàn bộ logic xử lý khảo sát:
 - **`AnswerValidationService.java`:** Kiểm tra tính hợp lệ của câu trả lời tại tầng server theo các quy tắc `question_validation_rules` trước khi ghi vào database.
 - **`AggregationEngineService.java`:** Xử lý tính toán tổng hợp số liệu từ câu hỏi con lên câu hỏi cha theo công thức trọng số (`weight`) hoặc công thức tự định nghĩa (`aggregationFormula`).
 - **`ReportService.java` & `StatisticsService.java`:**
-  - Tổng hợp số liệu thống kê: Đếm tần suất trắc nghiệm, tính trung bình, trung vị, min, max cho câu hỏi số học.
-  - Cung cấp API `GET /api/Reports/survey/{surveyId}/dataset` trả về tập dữ liệu ma trận phẳng đầy đủ cho frontend.
-  - Xuất báo cáo Excel phân tích (`responses.xlsx` và `analysis.xlsx`) qua Apache POI.
+  - Tổng hợp số liệu thống kê: Đếm tần suất trắc nghiệm, tính trung bình, trung vị, min, max cho câu hỏi số học; sử dụng `JOIN FETCH` (`QuestionRepository.findByPageSurveyIdWithTypeAndParent`) để loại bỏ N+1 query.
+  - Tích hợp **Caffeine L1 Cache** theo `surveyId` và `dataVersion` cho `/dataset` (TTL 3 phút, tách theo quyền `canExportData`), `/dashboard` (TTL 30 giây) và `/statistics` (TTL 2 phút); áp dụng `@JsonInclude(JsonInclude.Include.NON_NULL)` trên `SurveyDatasetResponse` để giảm kích thước JSON.
+  - Cung cấp API `GET /api/Reports/survey/{surveyId}/dataset` trả về tập dữ liệu ma trận phẳng đầy đủ cho frontend khi fallback.
+- **`report_engine` (Report Engine v3 - Server-side Analytics):**
+  - **`ReportV3Controller.java`:** Cung cấp các API v3 (`/engine-flags`, `/aggregate`, `/rows/query`, `/drill-down`, `/export`).
+  - **`ReportQueryPlanner.java`, `DrillDownPlanner.java` & `SafeSqlCompiler.java`:** Lập kế hoạch và biên dịch truy vấn báo cáo tùy chỉnh (filter tree, group by 0..3 cấp, measures, công thức AST `FormulaParser`) thành SQL tham số hóa an toàn trên PostgreSQL, giới hạn đồng thời qua Semaphore (`MAX_CONCURRENT_QUERIES = 8`).
+  - **`ReportAggregateCacheService.java` & `FieldMetadataRegistry.java`:** Caching kết quả aggregate theo `dataVersion` kèm cơ chế Single-flight chống truy vấn trùng lặp và cache metadata câu hỏi (TTL 60 giây).
+  - **`StreamingExcelExportService.java`:** Xuất báo cáo Excel lớn theo cơ chế streaming (`SXSSFWorkbook`) tránh tràn RAM JVM.
+  - **`ReportFeatureFlagService.java`:** Quản lý bật/tắt tính năng v3 theo cấp hệ thống, `surveyId` hoặc `userId` qua bảng `report_feature_flags`.
 - **`GoogleSurveyService.java` & `GoogleResponseSyncService.java`:** Tích hợp trực tiếp Google Forms & Sheets API.
 
 ### 2.7. notification-service (Xử lý Thông báo Đa kênh & Bounce Mail)
@@ -135,6 +141,7 @@ erDiagram
     SURVEYS ||--o{ GOOGLE_QUESTION_MAPPINGS : "ánh xạ câu hỏi Google"
     SURVEYS ||--o{ REPORT_VIEWS : "lưu mẫu báo cáo (0..N)"
     SURVEYS ||--o{ REPORT_EXPORT_LOGS : "nhật ký xuất báo cáo (0..N)"
+    SURVEYS ||--o{ REPORT_FEATURE_FLAGS : "cờ tính năng báo cáo (0..N)"
 
     SURVEYS {
         uuid id PK
@@ -262,7 +269,24 @@ erDiagram
         jsonb definition_json
         timestamptz exported_at
     }
+
+    REPORT_FEATURE_FLAGS {
+        uuid id PK
+        varchar flag_key
+        uuid survey_id FK "Nullable (Global)"
+        uuid user_id "Nullable"
+        boolean enabled
+        timestamptz updated_at
+    }
 ```
+
+### Tối ưu Index & Hiệu năng Truy vấn (`report-engine-v3-phase1.sql` & `survey-service.yml`)
+- **Composite Covering Indexes:**
+  - `idx_answers_question_response` trên `answers (question_id, response_id) INCLUDE (answer_number, answer_text, answer_date)` giúp PostgreSQL thực hiện Index-Only Scan khi tổng hợp báo cáo.
+  - `idx_answer_options_option_answer` trên `answer_options (option_id, answer_id)` tăng tốc đếm tần suất trắc nghiệm.
+  - `idx_report_feature_flags_lookup` trên `report_feature_flags (flag_key, survey_id, user_id)`.
+- **Cấu hình hiệu năng (`config-repo/survey-service.yml`):** Bật HTTP Gzip compression, tắt `jpa.show-sql` / `format_sql`, và tinh chỉnh HikariCP (`maximum-pool-size: 20`, `minimum-idle: 5`, `connection-timeout: 15000`).
+- **Chống N+1 Query (`core-service`):** `MenuRepository`, `UserRepository` và `MenuService` sử dụng `JOIN FETCH` khi tải cây menu, vai trò và quyền hạn.
 
 ---
 
@@ -404,6 +428,11 @@ Tất cả các API được gọi qua API Gateway tại địa chỉ `http://lo
 | `PUT` | `/api/Reports/survey/{id}/views/{viewId}` | Chủ sở hữu mẫu hoặc Admin | Cập nhật mẫu báo cáo đã lưu |
 | `DELETE` | `/api/Reports/survey/{id}/views/{viewId}` | Chủ sở hữu mẫu hoặc Admin | Xóa mẫu báo cáo đã lưu |
 | `POST` | `/api/Reports/survey/{id}/export-logs` | `VIEW_RESPONSES` (`EXPORT_DATA` khi `includedPii=true`) | Ghi nhật ký audit khi người dùng xuất báo cáo Excel/CSV |
+| `GET` | `/api/Reports/survey/{id}/engine-flags` | `VIEW_RESPONSES` | Lấy trạng thái Feature Flags của Report Engine v3 (`custom_report_engine_v3`, `server_aggregate_enabled`, `server_rows_enabled`, `server_formula_enabled`, `server_export_enabled`) |
+| `POST` | `/api/Reports/survey/{id}/aggregate` | `VIEW_RESPONSES` | **Report Engine v3:** Biên dịch và thực thi truy vấn tổng hợp (KPI, biểu đồ, bảng pivot, công thức) trực tiếp bằng SQL trên PostgreSQL kèm Caffeine L1 Cache |
+| `POST` | `/api/Reports/survey/{id}/rows/query` | `VIEW_RESPONSES` | **Report Engine v3:** Truy vấn danh sách bài làm phân trang & lọc trực tiếp trên Server |
+| `POST` | `/api/Reports/survey/{id}/drill-down` | `VIEW_RESPONSES` | **Report Engine v3:** Truy vấn chi tiết các bài làm thuộc nhóm/mốc điểm khi người dùng nhấp Drill-Down |
+| `POST` | `/api/Reports/survey/{id}/export` | `EXPORT_DATA` | **Report Engine v3:** Xuất file `.xlsx` dạng Streaming (`SXSSFWorkbook`) từ kết quả truy vấn Server |
 | `GET` | `/api/Reports/survey/{id}/responses.xlsx` | Creator / Admin | Xuất file Excel dữ liệu bài làm chi tiết (Raw responses) |
 | `GET` | `/api/Reports/survey/{id}/analysis.xlsx` | Creator / Admin | Xuất file Excel báo cáo thống kê phân tích |
 | `POST` | `/api/Reports/survey/{id}/analysis/filter` | Creator / Admin | Xuất file Excel báo cáo phân tích theo bộ lọc |

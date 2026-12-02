@@ -1,5 +1,7 @@
 package com.trinhcong1120.survey_service.service;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.trinhcong1120.survey_service.exception.BadRequestException;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -23,10 +25,42 @@ import org.springframework.transaction.annotation.Transactional;
 public class SurveyDashboardService {
   private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
   private final JdbcTemplate jdbc;
+  private final Cache<UUID, String> versionCache = Caffeine.newBuilder()
+      .maximumSize(500)
+      .expireAfterWrite(Duration.ofSeconds(3))
+      .build();
+  private final Cache<String, Map<String, Object>> reportCache = Caffeine.newBuilder()
+      .maximumSize(200)
+      .expireAfterWrite(Duration.ofSeconds(30))
+      .build();
 
   public SurveyDashboardService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+  private String resolveDataVersion(UUID surveyId) {
+    if (jdbc == null || surveyId == null) return null;
+    String cached = versionCache.getIfPresent(surveyId);
+    if (cached != null) return cached;
+    try {
+      Map<String, Object> row = jdbc.queryForMap(
+          "SELECT COUNT(*) AS cnt, COALESCE(EXTRACT(EPOCH FROM MAX(submitted_at))::bigint, 0) AS max_ts FROM responses WHERE survey_id = ?",
+          surveyId);
+      String ver = row.get("cnt") + ":" + row.get("max_ts");
+      versionCache.put(surveyId, ver);
+      return ver;
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
   public Map<String, Object> report(UUID surveyId, Instant from, Instant to, String requestedBucket) {
+    String dataVersion = resolveDataVersion(surveyId);
+    String cacheKey = dataVersion != null
+        ? surveyId + "|" + dataVersion + "|" + from + "|" + to + "|" + requestedBucket
+        : null;
+    if (cacheKey != null) {
+      Map<String, Object> cached = reportCache.getIfPresent(cacheKey);
+      if (cached != null) return cached;
+    }
     Instant now = Instant.now();
     Timestamp first = jdbc.queryForObject("select min(at) from ("
         + "select created_at at time zone 'Asia/Ho_Chi_Minh' at from surveys where id=? "
@@ -80,7 +114,7 @@ public class SurveyDashboardService {
             count("select count(*) from survey_events where survey_id=? and event_type='SURVEY_VIEWED' "
                 + "and event_source='CLIENT' and received_at>=? and received_at<?",
                 surveyId, ts(previousFrom), ts(trendFrom)));
-    return map("surveyId", surveyId, "generatedAt", now,
+    Map<String, Object> result = map("surveyId", surveyId, "generatedAt", now,
         "period", map("from", start, "to", end, "bucket", bucket, "timezone", ZONE.getId(),
             "filterMode", from == null ? to == null ? "ALL" : "TO_ONLY" : to == null ? "FROM_ONLY" : "BETWEEN",
             "trendMode", from != null && to != null ? "PREVIOUS_EQUAL_PERIOD" : "RECENT_30_DAYS",
@@ -94,6 +128,10 @@ public class SurveyDashboardService {
         "engagement", engagement(surveyId, start, end),
         "quality", quality(surveyId, start, end, tracked),
         "completeness", completeness(surveyId, start, end));
+    if (cacheKey != null) {
+      reportCache.put(cacheKey, result);
+    }
+    return result;
   }
 
   private List<Map<String, Object>> timeline(UUID id, Instant from, Instant to, String bucket, Timestamp tracked) {

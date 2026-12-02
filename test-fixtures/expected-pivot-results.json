@@ -1,0 +1,11 @@
+{
+  "description": "Expected results for 2D Pivot (q-khoi x q-sothich multiChoiceSplit) with COUNT DISTINCT",
+  "totalFilteredResponses": 5,
+  "cells": {
+    "10|Toán": 1,
+    "10|Lý": 2,
+    "10|Hóa": 1,
+    "11|Toán": 1
+  }
+}
+

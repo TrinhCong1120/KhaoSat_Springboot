@@ -7,7 +7,7 @@ COPY pom.xml .
 RUN mvn -B -DskipTests dependency:go-offline
 
 # invalidate cache for rebuild
-ARG CACHE_BUST=2026-11-20-v3
+ARG CACHE_BUST=2026-11-25-v3-phase7c
 COPY src src
 RUN mvn -B -DskipTests -o package || mvn -B -DskipTests package
 

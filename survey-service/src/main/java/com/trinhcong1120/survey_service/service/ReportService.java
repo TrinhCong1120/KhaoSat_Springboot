@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.trinhcong1120.survey_service.dto.statistics.MatrixStatisticsResponse;
 import com.trinhcong1120.survey_service.dto.report.SurveyDatasetResponse;
 
@@ -21,6 +23,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -80,6 +83,43 @@ public class ReportService {
 
   private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
+  private record CachedDatasetPayload(
+      UUID surveyId,
+      String surveyTitle,
+      List<SurveyDatasetResponse.RecordItem> records,
+      List<UUID> piiQuestionIds,
+      Map<UUID, String> piiTypes) {}
+
+  private final Cache<UUID, String> datasetVersionCache = Caffeine.newBuilder()
+      .maximumSize(500)
+      .expireAfterWrite(Duration.ofSeconds(3))
+      .build();
+
+  private final Cache<String, CachedDatasetPayload> datasetCache = Caffeine.newBuilder()
+      .maximumSize(100)
+      .expireAfterWrite(Duration.ofMinutes(3))
+      .build();
+
+  private String resolveDatasetVersion(UUID surveyId) {
+    if (jdbcTemplate == null || surveyId == null) {
+      return null;
+    }
+    String cached = datasetVersionCache.getIfPresent(surveyId);
+    if (cached != null) {
+      return cached;
+    }
+    try {
+      Map<String, Object> row = jdbcTemplate.queryForMap(
+          "SELECT COUNT(*) AS cnt, COALESCE(EXTRACT(EPOCH FROM MAX(submitted_at))::bigint, 0) AS max_ts FROM responses WHERE survey_id = ?",
+          surveyId);
+      String ver = row.get("cnt") + ":" + row.get("max_ts");
+      datasetVersionCache.put(surveyId, ver);
+      return ver;
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
   private static class ExportColumn {
     final Question question;
     final String headerText;
@@ -119,10 +159,26 @@ public class ReportService {
       guard.exportData(surveyId);
     }
 
+    String dataVersion = resolveDatasetVersion(surveyId);
+    String cacheKey = dataVersion != null ? surveyId + "|" + dataVersion + "|" + includePii : null;
+    CachedDatasetPayload cached = cacheKey != null ? datasetCache.getIfPresent(cacheKey) : null;
+    if (cached != null) {
+      SurveyDatasetResponse response = new SurveyDatasetResponse(
+          cached.surveyId(),
+          cached.surveyTitle(),
+          (long) cached.records().size(),
+          cached.records());
+      response.setCanExportData(canExportData);
+      response.setPiiIncluded(includePii);
+      response.setPiiQuestionIds(cached.piiQuestionIds());
+      response.setPiiTypes(cached.piiTypes());
+      return response;
+    }
+
     Survey survey = surveyRepository.findById(surveyId)
         .orElseThrow(() -> new NotFoundException("Survey không tồn tại"));
 
-    List<Question> surveyQuestions = questionRepository.findByPage_Survey_Id(surveyId);
+    List<Question> surveyQuestions = questionRepository.findByPageSurveyIdWithTypeAndParent(surveyId);
     Map<UUID, PiiDetectionService.PiiKind> piiMap = piiDetectionService != null
         ? piiDetectionService.detectPiiQuestions(surveyId, surveyQuestions)
         : Collections.emptyMap();
@@ -206,6 +262,19 @@ public class ReportService {
       }
     }
 
+    List<UUID> piiQuestionIds = new ArrayList<>(piiMap.keySet());
+    Map<UUID, String> piiTypes = new LinkedHashMap<>();
+    piiMap.forEach((qid, kind) -> piiTypes.put(qid, kind.name()));
+
+    if (cacheKey != null) {
+      datasetCache.put(cacheKey, new CachedDatasetPayload(
+          survey.getId(),
+          survey.getTitle(),
+          records,
+          piiQuestionIds,
+          piiTypes));
+    }
+
     SurveyDatasetResponse result = new SurveyDatasetResponse(
         survey.getId(),
         survey.getTitle(),
@@ -213,9 +282,7 @@ public class ReportService {
         records);
     result.setCanExportData(canExportData);
     result.setPiiIncluded(includePii);
-    result.setPiiQuestionIds(new ArrayList<>(piiMap.keySet()));
-    Map<UUID, String> piiTypes = new LinkedHashMap<>();
-    piiMap.forEach((qid, kind) -> piiTypes.put(qid, kind.name()));
+    result.setPiiQuestionIds(piiQuestionIds);
     result.setPiiTypes(piiTypes);
     return result;
   }

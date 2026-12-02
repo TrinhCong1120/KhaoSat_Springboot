@@ -1,5 +1,6 @@
 package com.trinhcong1120.survey_service.dto.report;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -7,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class SurveyDatasetResponse {
     private UUID surveyId;
     private String surveyTitle;
@@ -26,6 +28,7 @@ public class SurveyDatasetResponse {
         this.records = records;
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class AnswerValue {
         private String text;
         private Double number;
@@ -71,6 +74,7 @@ public class SurveyDatasetResponse {
         public void setMatrixData(String matrixData) { this.matrixData = matrixData; }
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class RecordItem {
         private UUID id;
         private UUID requestId;

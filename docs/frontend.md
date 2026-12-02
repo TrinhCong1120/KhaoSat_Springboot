@@ -5,7 +5,7 @@
 > **Ngôn ngữ:** TypeScript 5.x / JavaScript ECMAScript 2024  
 > **Framework:** Next.js 16 (Turbopack, App Router)  
 > **Giao diện & UI:** React 19, Tailwind CSS v4, Lucide React, React Icons  
-> **Biểu đồ & Trực quan hóa:** Apache ECharts 6 (`echarts`), React ApexCharts, Recharts  
+> **Biểu đồ & Trực quan hóa:** Apache ECharts 6 (`echarts/core` tree-shaken), React ApexCharts, Recharts  
 > **Kéo thả & Tương tác:** DnD Kit (`@dnd-kit/core`, `@dnd-kit/sortable`, `@dnd-kit/utilities`)  
 
 ---
@@ -80,11 +80,26 @@ client/src/
 │       ├── DrillDownResponseDrawer.tsx     # Drawer trượt xem danh sách bài làm chi tiết
 │       ├── MatrixSummary.tsx               # Bảng tổng hợp số liệu ma trận
 │       ├── ResponseListTab.tsx             # Tab danh sách bài làm chi tiết
-│       └── FilterTab.tsx                   # Bộ lọc ngày & câu hỏi
+│       ├── FilterTab.tsx                   # Bộ lọc ngày & câu hỏi
+│       └── report-builder/                 # Studio Báo cáo tùy chỉnh đa khối
+│           ├── CustomReportTab.tsx         # Tab Báo cáo tùy chỉnh (View & Setup Studio)
+│           ├── DashboardWidgetRenderer.tsx # Bộ render từng khối (React.memo)
+│           ├── ResultChartView.tsx         # Biểu đồ đa nhóm & Multi-line Pivot
+│           ├── ResultTable.tsx             # Bảng tổng hợp đa cấp
+│           ├── ExportReportModal.tsx       # Modal xuất ExcelJS đa khối
+│           ├── ComputedFieldsDrawer.tsx    # Drawer định nghĩa cột công thức AST
+│           └── SaveViewModal.tsx           # Modal lưu mẫu báo cáo
+├── hooks/                                  # Custom React Hooks
+│   ├── useCustomDashboardEngine.ts         # Điều phối Báo cáo tùy chỉnh (Server Aggregate / Client)
+│   └── useReportEngine.ts                  # Hook chạy Report Engine có điều kiện
+├── layout/                                 # Khung giao diện quản trị
+│   └── AdminSidebar.tsx                    # Sidebar phân quyền với SWR localStorage cache
 ├── lib/                                    # Tiện ích, Kết nối API & Formatters
 │   ├── api.ts                              # Base API URLs, Fetch wrapper, Bearer token injection
-│   ├── auth.ts                             # Quản lý JWT Token trong localStorage / Cookie
-│   └── report.ts                           # Hàm định dạng số liệu, tính ngày tháng, format múi giờ VN
+│   ├── auth.ts                             # Quản lý JWT Token & xóa cache sidebar khi đăng xuất
+│   ├── report.ts                           # Hàm định dạng số liệu, tính ngày tháng, format múi giờ VN
+│   ├── report-engine/                      # Bộ xử lý lọc, công thức AST & tổng hợp phía Client
+│   └── report-export/excel.ts              # Xuất báo cáo ExcelJS 3 sheet chuẩn doanh nghiệp
 └── types/                                  # Khai báo kiểu TypeScript (Data Contracts)
     ├── report.ts                           # Kiểu dữ liệu Báo cáo, Thống kê, DatasetRecord, Filter
     ├── survey.ts                           # Kiểu dữ liệu Cấu trúc Biểu mẫu, Question, Page, Matrix
@@ -165,7 +180,7 @@ client/src/
 
 ## 5. HỆ THỐNG BÁO CÁO & PHÂN TÍCH ĐA CHIỀU (ANALYTICS & REPORTING HUB)
 
-Nằm tại trang kết quả khảo sát [`app/admin/survey/[id]/result/page.tsx`](file:///d:/code/react/khaosat/client/src/app/admin/survey/[id]/result/page.tsx), hệ thống cung cấp 3 tab làm việc chuyên sâu:
+Nằm tại trang kết quả khảo sát [`app/admin/survey/[id]/result/page.tsx`](file:///d:/code/react/khaosat/client/src/app/admin/survey/[id]/result/page.tsx), hệ thống cung cấp 4 tab làm việc chuyên sâu:
 
 ```mermaid
 flowchart TD
@@ -299,4 +314,13 @@ flowchart TD
 - **Quản lý Token:** Lưu trữ Access Token trong `localStorage` qua module [`lib/auth.ts`](file:///d:/code/react/khaosat/client/src/lib/auth.ts).
 - **Interceptors:** Module [`lib/api.ts`](file:///d:/code/react/khaosat/client/src/lib/api.ts) tự động chèn header `Authorization: Bearer <token>` vào tất cả các yêu cầu gọi sang API Gateway.
 - **Xử lý Hết hạn Phiên:** Khi Gateway trả về mã lỗi HTTP `401 Unauthorized`, client tự động chuyển hướng người dùng về trang đăng nhập `/login` kèm thông báo hết phiên an toàn.
+
+---
+
+## 8. TỐI ƯU HÓA HIỆU NĂNG FRONTEND (PERFORMANCE OPTIMIZATIONS)
+- **Tree-shaking ECharts (`echarts/core`):** [`EChartsContainer.tsx`](file:///d:/code/react/khaosat/client/src/components/charts/EChartsContainer.tsx) chỉ import đúng các biểu đồ (`BarChart`, `LineChart`, `PieChart`, `RadarChart`) và component cần thiết với `CanvasRenderer`, giảm mạnh kích thước bundle JS.
+- **Code Splitting với `next/dynamic`:** Các tab nặng (`CustomReportTab`, `SummaryTab`, `ResponseListTab`) và các modal/drawer (`ExportReportModal`, `ComputedFieldsDrawer`, `SaveViewModal`, `GoogleAccountManagerModal`) được tải lười theo nhu cầu; modal chỉ mount khi `isOpen === true`.
+- **Stale-While-Revalidate cho Menu (`AdminSidebar.tsx`):** Lưu cache cây menu theo `userId` trong `localStorage` (`admin_sidebar_menu_v1_<userId>`) để hiển thị tức thì khi tải lại trang và tự động làm mới ngầm, đồng thời dọn cache khi `clearAuth()`.
+- **Ưu tiên Server-side Report Engine v3:** Khi các cờ `engineFlags` bật, Frontend bỏ qua việc tải `/dataset` nặng và không chạy bộ tính toán Client (`useCustomDashboardEngine` / `useReportEngine` với `enabled = false`), chỉ gọi `/aggregate` và `/rows/query` nhẹ.
+- **Loại bỏ gọi API trùng lặp & Render thừa:** Gộp luồng tải `/views`, `/engine-flags`, `/statistics`, bọc `DashboardWidgetRenderer` bằng `React.memo`, và dùng `queueMicrotask` khi đồng bộ state từ component con lên cha để tuân thủ Pure Reducer của React 19.
 

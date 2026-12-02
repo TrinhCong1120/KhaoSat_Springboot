@@ -17,13 +17,17 @@ spring:
     username: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 15000
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
   servlet:
     multipart:
       max-file-size: ${MAX_FILE_SIZE:50MB}
@@ -48,6 +52,10 @@ app:
 server:
   port: 8082
   forward-headers-strategy: framework
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/plain,text/css,application/javascript
 
 jwt:
   secret: ${JWT_SECRET}
@@ -73,3 +81,14 @@ management:
   endpoint:
     health:
       show-details: always
+
+report:
+  engine:
+    query-timeout-seconds: 15
+    max-groups: 100
+    flags:
+      custom-report-engine-v3: true
+      server-aggregate-enabled: true
+      server-rows-enabled: true
+      server-formula-enabled: true
+      server-export-enabled: true
